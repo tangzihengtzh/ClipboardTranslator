@@ -18,7 +18,6 @@ public sealed class HotkeyTextBox : TextBox
         ReadOnly = true;
         Cursor = Cursors.Hand;
         BackColor = SystemColors.Window;
-        TabStop = false;
         TextAlign = HorizontalAlignment.Center;
         UpdateText();
     }
@@ -26,11 +25,14 @@ public sealed class HotkeyTextBox : TextBox
     protected override void OnEnter(EventArgs e)
     {
         base.OnEnter(e);
-        if (!_capturing)
-        {
-            _capturing = true;
-            Text = "请按下组合键…";
-        }
+        BeginCapture();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && Focused)
+            BeginCapture();
     }
 
     protected override void OnLeave(EventArgs e)
@@ -47,6 +49,16 @@ public sealed class HotkeyTextBox : TextBox
     {
         if (!_capturing)
             return base.ProcessCmdKey(ref msg, keyData);
+
+        if (keyData is Keys.Tab or (Keys.Shift | Keys.Tab))
+            return base.ProcessCmdKey(ref msg, keyData);
+
+        if (keyData == Keys.Escape)
+        {
+            _capturing = false;
+            UpdateText();
+            return true;
+        }
 
         Keys key = keyData & Keys.KeyCode;
         bool ctrl = (keyData & Keys.Control) != 0;
@@ -68,6 +80,12 @@ public sealed class HotkeyTextBox : TextBox
     public void SetValue(HotkeyConfig config)
     {
         Value = config;
+        UpdateText();
+    }
+
+    private void BeginCapture()
+    {
+        _capturing = true;
         UpdateText();
     }
 

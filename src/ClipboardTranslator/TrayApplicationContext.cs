@@ -1,6 +1,11 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security;
 using System.Windows.Forms;
 using ClipboardTranslator.Api;
+using ClipboardTranslator.App;
 using ClipboardTranslator.Clipboard;
+using ClipboardTranslator.History;
 using ClipboardTranslator.Hotkeys;
 using ClipboardTranslator.Resources;
 using ClipboardTranslator.Settings;
@@ -50,13 +55,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _settingsMenu;
     private readonly ToolStripMenuItem _pauseMenu;
     private readonly ToolStripMenuItem _autoCopyMenu;
+    private readonly ToolStripMenuItem _startupMenu;
     private readonly ToolStripMenuItem _aboutMenu;
     private readonly ToolStripMenuItem _exitMenu;
 
     private bool _hotkeyPaused;
-    private bool _isTranslating;
     private DateTime _lastTriggerUtc = DateTime.MinValue;
-    private int _requestSeq;
     private CancellationTokenSource? _activeCts;
 
     public TrayApplicationContext(AppSettings settings)
@@ -92,6 +96,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
             SettingsService.Save(_settings);
         };
 
+        _startupMenu = new ToolStripMenuItem("开机自启动");
+        _startupMenu.Click += (_, _) => ToggleStartup();
+
+        var historyMenu = new ToolStripMenuItem("打开历史目录");
+        historyMenu.Click += (_, _) => OpenHistoryDirectory();
+
         _aboutMenu = new ToolStripMenuItem("关于");
         _aboutMenu.Click += (_, _) => ShowAbout();
 
@@ -103,6 +113,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_settingsMenu);
         menu.Items.Add(_pauseMenu);
         menu.Items.Add(_autoCopyMenu);
+        menu.Items.Add(_startupMenu);
+        menu.Items.Add(historyMenu);
+        menu.Opening += (_, _) => RefreshStartupMenu();
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_aboutMenu);
         menu.Items.Add(_exitMenu);
@@ -137,15 +150,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         TriggerTranslation();
     }
 
-    private void TriggerTranslation()
+    private async void TriggerTranslation()
     {
-        if (_isTranslating)
-        {
-            // 取消旧请求，执行新请求
-            _activeCts?.Cancel();
-            _activeCts?.Dispose();
-        }
-
         // 剪贴板读取必须在 UI 线程（STA + 消息泵），不可放入后台线程
         var (readResult, text) = _clipboardService.TryGetText();
         switch (readResult)
@@ -161,71 +167,79 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 return;
         }
 
-        string source = text!;
-        _isTranslating = true;
-        int seq = ++_requestSeq;
+        string source = text!.Trim();
+        _activeCts?.Cancel();
         var cts = new CancellationTokenSource();
         _activeCts = cts;
-
         var token = cts.Token;
-        _ = Task.Run(async () =>
+
+        try
         {
-            try
+            var outcome = await _translationService.TranslateTextAsync(source, token);
+            if (token.IsCancellationRequested || outcome.Cancelled)
+                return;
+
+            if (!outcome.Success)
             {
-                var outcome = await _translationService.TranslateTextAsync(source, token).ConfigureAwait(false);
-                if (seq != _requestSeq)
-                    return; // 旧请求，丢弃
+                ShowBalloon("翻译失败", outcome.ErrorMessage ?? "未知错误", ToolTipIcon.Error);
+                return;
+            }
 
-                if (outcome.Cancelled)
-                    return;
-
-                if (!outcome.Success)
+            var direction = outcome.Direction!.Value;
+            string result = outcome.ResultText!;
+            bool historyFailed = false;
+            if (_settings.HistoryEnabled)
+            {
+                string? directory = _settings.HistoryDirectory;
+                try
                 {
-                    ShowBalloonOnUi("翻译失败", outcome.ErrorMessage ?? "未知错误", ToolTipIcon.Error);
-                    return;
+                    await Task.Run(() => TranslationHistory.Save(directory, source, direction, result));
                 }
-
-                ShowResultOnUi(outcome.Direction!.Value, outcome.ResultText!);
-            }
-            catch (Exception)
-            {
-                ShowBalloonOnUi("翻译失败", "发生未知错误。", ToolTipIcon.Error);
-            }
-            finally
-            {
-                if (seq == _requestSeq)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    ArgumentException or NotSupportedException or SecurityException)
                 {
-                    _activeCts = null;
-                    _isTranslating = false;
+                    historyFailed = true;
                 }
-                cts.Dispose();
             }
-        }, token);
+
+            if (!token.IsCancellationRequested)
+                ShowResult(direction, result, historyFailed);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested)
+                ShowBalloon("翻译失败", "发生未知错误。", ToolTipIcon.Error);
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeCts, cts))
+                _activeCts = null;
+            cts.Dispose();
+        }
     }
 
-    private void ShowResultOnUi(TranslationDirection direction, string text)
+    private void ShowResult(TranslationDirection direction, string text, bool historyFailed)
     {
-        if (_hotkeyWindow.InvokeRequired)
-        {
-            _hotkeyWindow.BeginInvoke(() => ShowResultOnUi(direction, text));
-            return;
-        }
-
         string title = direction == TranslationDirection.ChineseToEnglish ? "中 → 英" : "英 → 中";
+        string suffix = historyFailed ? "\n（历史未保存，请检查目录）" : "";
 
         if (_settings.AutoCopyResult && _clipboardService.TrySetText(text))
         {
-            ShowBalloon(title, $"{text}\n（已自动复制）", ToolTipIcon.Info);
+            string preview = text.Length > 180 ? text[..180] + "…" : text;
+            ShowBalloon(title, $"{preview}\n（已自动复制）{suffix}", ToolTipIcon.Info);
             return;
         }
 
         if (text.Length > 180)
         {
-            ShowBalloon(title, $"{text[..180]}…\n翻译完成，共 {text.Length} 个字符。点击通知复制完整结果。", ToolTipIcon.Info);
+            ShowBalloon(title, $"{text[..180]}…\n翻译完成，共 {text.Length} 个字符。点击通知复制完整结果。{suffix}", ToolTipIcon.Info);
         }
         else
         {
-            ShowBalloon(title, text, ToolTipIcon.Info);
+            ShowBalloon(title, text + suffix, ToolTipIcon.Info);
         }
     }
 
@@ -238,14 +252,44 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon.ShowBalloonTip(1500);
     }
 
-    private void ShowBalloonOnUi(string title, string message, ToolTipIcon icon)
+    private void RefreshStartupMenu()
     {
-        if (_hotkeyWindow.InvokeRequired)
+        try
         {
-            _hotkeyWindow.BeginInvoke(() => ShowBalloon(title, message, icon));
-            return;
+            _startupMenu.Checked = StartupService.IsEnabled();
         }
-        ShowBalloon(title, message, icon);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            _startupMenu.CheckState = CheckState.Indeterminate;
+        }
+    }
+
+    private void ToggleStartup()
+    {
+        try
+        {
+            StartupService.SetEnabled(!StartupService.IsEnabled());
+            RefreshStartupMenu();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
+        {
+            ShowBalloon("自启动设置失败", ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void OpenHistoryDirectory()
+    {
+        try
+        {
+            string path = TranslationHistory.ResolveDirectory(_settings.HistoryDirectory);
+            Directory.CreateDirectory(path);
+            using var explorer = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException or SecurityException or Win32Exception)
+        {
+            ShowBalloon("无法打开历史目录", "请检查设置中的目录和访问权限。", ToolTipIcon.Warning);
+        }
     }
 
     private void ShowBalloon(string title, string message, ToolTipIcon icon)

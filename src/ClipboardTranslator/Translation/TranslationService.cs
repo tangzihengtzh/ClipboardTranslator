@@ -80,19 +80,12 @@ public sealed class TranslationService
             // 重试一次，附加更严格的系统提示
             if (!cancellationToken.IsCancellationRequested)
             {
-                string strictSystemPrompt = TranslationPromptBuilder.BuildSystemPrompt(direction.Value) +
-                    " Return valid JSON only: {\"text\":\"...\"}";
-                var strictMessages = new List<ChatMessage>
-                {
-                    new ChatMessage { Role = "system", Content = strictSystemPrompt },
-                    new ChatMessage { Role = "user", Content = source },
-                };
                 var strictRequest = new ChatCompletionRequest
                 {
-                    Model = _settings.Model,
-                    Messages = strictMessages,
-                    Temperature = 0,
-                    ResponseFormat = new ResponseFormat { Type = "json_object" },
+                    Model = request.Model,
+                    Messages = TranslationPromptBuilder.BuildMessages(direction.Value, source, strictJson: true),
+                    Temperature = request.Temperature,
+                    ResponseFormat = request.ResponseFormat,
                 };
                 raw = await CallWithRetryAsync(strictRequest, cancellationToken).ConfigureAwait(false);
                 if (TranslationJsonParser.TryParse(raw, out string? retryTranslated) && !string.IsNullOrWhiteSpace(retryTranslated))

@@ -26,4 +26,6 @@ public sealed class AppSettings
     public HotkeyConfig Hotkey { get; set; } = new();
     public int DebounceMilliseconds { get; set; } = 300;
     public bool AutoCopyResult { get; set; } = false;
+    public bool HistoryEnabled { get; set; }
+    public string? HistoryDirectory { get; set; }
 }

@@ -1,163 +1,27 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using ClipboardTranslator.Api;
-using ClipboardTranslator.Hotkeys;
+using ClipboardTranslator.History;
 using ClipboardTranslator.Settings;
 
 namespace ClipboardTranslator.UI;
 
-/// <summary>
-/// 设置窗口：BaseURL / API Key / 模型 / 热键 / 超时 / 最大长度 / 阈值 / 测试连接。
-/// 每个分组为"标签在上、输入框在下"的纵向排布；保存时仅保存并提示，不关闭窗口。
-/// </summary>
-public sealed class SettingsForm : Form
+public sealed partial class SettingsForm : Form
 {
-    private const int Margin = 28;
-    private const int FieldWidth = 480;
-    private const int LabelHeight = 24;
-    private const int ControlHeight = 30;
-    private const int GroupGap = 26;
 
-    private readonly AppSettings _settings;
-    private readonly Action _saveCallback;
-    private readonly TextBox _txtBaseUrl;
-    private readonly TextBox _txtApiKey;
-    private readonly CheckBox _chkShowKey;
-    private readonly TextBox _txtModel;
-    private readonly HotkeyTextBox _hotkeyBox;
-    private readonly NumericUpDown _numTimeout;
-    private readonly NumericUpDown _numMaxChars;
-    private readonly NumericUpDown _numThreshold;
-    private readonly Button _btnTest;
-    private readonly Label _lblTestResult;
-    private readonly Label _lblSaveStatus;
-
-    public SettingsForm(AppSettings settings, Action saveCallback)
+    private void BrowseHistoryDirectory()
     {
-        _settings = settings;
-        _saveCallback = saveCallback;
-        Text = "ClipboardTranslator 设置";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Microsoft YaHei UI", 10f);
-        ClientSize = new Size(Margin + FieldWidth + Margin, 900);
-        AutoScaleMode = AutoScaleMode.Dpi;
-
-        int y = Margin;
-
-        y = AddField("LLM 服务地址（Base URL）", y, settings.BaseUrl, out var baseBox);
-        _txtBaseUrl = baseBox;
-        y += 8;
-        y = AddHint("示例：https://api.deepseek.com", y);
-        y += GroupGap;
-
-        y = AddField("API Key", y, settings.ApiKey ?? string.Empty, out var keyBox, password: true);
-        _txtApiKey = keyBox;
-        y += 8;
-        _chkShowKey = new CheckBox { Text = "显示 API Key", AutoSize = true, Location = new Point(Margin, y), Padding = new Padding(2, 6, 0, 0) };
-        _chkShowKey.CheckedChanged += (_, _) => _txtApiKey.UseSystemPasswordChar = !_chkShowKey.Checked;
-        Controls.Add(_chkShowKey);
-        y += 40;
-        y += GroupGap;
-
-        y = AddField("模型名称（Model）", y, settings.Model, out var modelBox);
-        _txtModel = modelBox;
-        y += 8;
-        y = AddHint("示例：deepseek-chat", y);
-        y += GroupGap;
-
-        // 热键
-        y = AddLabel("翻译热键", y);
-        _hotkeyBox = new HotkeyTextBox { Location = new Point(Margin, y), Width = FieldWidth, Height = ControlHeight };
-        _hotkeyBox.SetValue(settings.Hotkey);
-        Controls.Add(_hotkeyBox);
-        y += 8;
-        y = AddHint("点击后按下组合键录入，需含至少一个修饰键（Ctrl/Alt/Shift）。", y);
-        y += GroupGap;
-
-        // 超时
-        y = AddLabel("请求超时（秒）", y);
-        _numTimeout = new NumericUpDown { Location = new Point(Margin, y), Width = 140, Height = ControlHeight, Minimum = 1, Maximum = 120, Value = settings.TimeoutSeconds };
-        Controls.Add(_numTimeout);
-        y += ControlHeight;
-        y += GroupGap;
-
-        // 最大长度
-        y = AddLabel("最大文本长度（字符）", y);
-        _numMaxChars = new NumericUpDown { Location = new Point(Margin, y), Width = 160, Height = ControlHeight, Minimum = 1000, Maximum = 20000, Increment = 500, Value = settings.MaxCharacters };
-        Controls.Add(_numMaxChars);
-        y += ControlHeight;
-        y += GroupGap;
-
-        // 中文阈值
-        y = AddLabel("中文识别阈值（百分比 %）", y);
-        _numThreshold = new NumericUpDown { Location = new Point(Margin, y), Width = 120, Height = ControlHeight, Minimum = 1, Maximum = 100, Value = (decimal)(settings.ChineseDetectionThreshold * 100) };
-        Controls.Add(_numThreshold);
-        y += ControlHeight;
-        y += GroupGap;
-
-        // 测试连接
-        y = AddLabel("测试连接", y);
-        _btnTest = new Button { Text = "测试连接", Location = new Point(Margin, y), Width = 130, Height = ControlHeight };
-        _btnTest.Click += (_, _) => _ = TestConnectionAsync();
-        Controls.Add(_btnTest);
-        _lblTestResult = new Label { Text = "", Location = new Point(Margin + 145, y + 4), AutoSize = true, ForeColor = Color.Gray };
-        Controls.Add(_lblTestResult);
-        y += ControlHeight;
-        y += GroupGap;
-
-        // 保存
-        _lblSaveStatus = new Label { Text = "", Location = new Point(Margin, y + 4), AutoSize = true, ForeColor = Color.Green };
-        Controls.Add(_lblSaveStatus);
-        var btnSave = new Button { Text = "保存", Location = new Point(Margin + 150, y), Width = 130, Height = 36 };
-        btnSave.Click += (_, _) => OnSave();
-        Controls.Add(btnSave);
-
-        var btnClose = new Button { Text = "关闭", Location = new Point(Margin + 300, y), Width = 130, Height = 36 };
-        btnClose.Click += (_, _) => Close();
-        Controls.Add(btnClose);
-        AcceptButton = btnSave;
-        CancelButton = btnClose;
-        ClientSize = new Size(Margin + FieldWidth + Margin, y + 60);
-    }
-
-    private int AddLabel(string text, int y)
-    {
-        var label = new Label
+        using var picker = new FolderBrowserDialog
         {
-            Text = text,
-            Location = new Point(Margin, y),
-            AutoSize = true,
-            Height = LabelHeight,
+            Description = "选择翻译历史的存储目录",
+            UseDescriptionForTitle = true,
         };
-        Controls.Add(label);
-        return y + LabelHeight;
-    }
 
-    private int AddField(string labelText, int y, string value, out TextBox textBox, bool password = false)
-    {
-        y = AddLabel(labelText, y);
-        textBox = new TextBox { Location = new Point(Margin, y), Width = FieldWidth, Height = ControlHeight, Text = value ?? string.Empty };
-        if (password)
-            textBox.UseSystemPasswordChar = true;
-        Controls.Add(textBox);
-        return y + ControlHeight;
-    }
+        if (Directory.Exists(_txtHistoryDirectory.Text))
+            picker.SelectedPath = _txtHistoryDirectory.Text;
 
-    private int AddHint(string text, int y)
-    {
-        var hint = new Label
-        {
-            Text = text,
-            Location = new Point(Margin, y),
-            AutoSize = true,
-            MaximumSize = new Size(FieldWidth, 0),
-            ForeColor = Color.Gray,
-        };
-        Controls.Add(hint);
-        return y + hint.PreferredHeight;
+        if (picker.ShowDialog(this) == DialogResult.OK)
+            _txtHistoryDirectory.Text = picker.SelectedPath;
     }
 
     private void OnSave()
@@ -178,6 +42,19 @@ public sealed class SettingsForm : Form
             return;
         }
 
+        string? historyDirectory = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_txtHistoryDirectory.Text))
+                historyDirectory = TranslationHistory.ResolveDirectory(_txtHistoryDirectory.Text);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            MessageBox.Show(this, "请选择有效的绝对路径作为历史记录目录。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _txtHistoryDirectory.Focus();
+            return;
+        }
+
         _settings.BaseUrl = _txtBaseUrl.Text.Trim();
         _settings.ApiKey = _txtApiKey.Text; // 明文仅在进程内，落盘时加密
         _settings.Model = _txtModel.Text.Trim();
@@ -185,17 +62,21 @@ public sealed class SettingsForm : Form
         _settings.TimeoutSeconds = (int)_numTimeout.Value;
         _settings.MaxCharacters = (int)_numMaxChars.Value;
         _settings.ChineseDetectionThreshold = (double)_numThreshold.Value / 100.0;
+        _settings.HistoryEnabled = _chkHistory.Checked;
+        _settings.HistoryDirectory = historyDirectory;
 
         _saveCallback();
+        _txtHistoryDirectory.Text = historyDirectory ?? TranslationHistory.DefaultDirectory;
 
         _lblSaveStatus.Text = $"已保存：{DateTime.Now:HH:mm:ss}";
+        _lblSaveStatus.ForeColor = SuccessColor;
     }
 
     private async Task TestConnectionAsync()
     {
         _btnTest.Enabled = false;
         _lblTestResult.Text = "测试中…";
-        _lblTestResult.ForeColor = Color.Gray;
+        _lblTestResult.ForeColor = SecondaryTextColor;
 
         try
         {
@@ -221,7 +102,7 @@ public sealed class SettingsForm : Form
             if (status == 200)
             {
                 _lblTestResult.Text = "连接成功";
-                _lblTestResult.ForeColor = Color.Green;
+                _lblTestResult.ForeColor = SuccessColor;
             }
             else
             {
@@ -233,18 +114,18 @@ public sealed class SettingsForm : Form
                     429 => "429：请求过于频繁",
                     _ => $"HTTP {status}",
                 };
-                _lblTestResult.ForeColor = Color.Red;
+                _lblTestResult.ForeColor = ErrorColor;
             }
         }
         catch (TaskCanceledException)
         {
             _lblTestResult.Text = "请求超时";
-            _lblTestResult.ForeColor = Color.Red;
+            _lblTestResult.ForeColor = ErrorColor;
         }
         catch (Exception)
         {
             _lblTestResult.Text = "连接失败";
-            _lblTestResult.ForeColor = Color.Red;
+            _lblTestResult.ForeColor = ErrorColor;
         }
         finally
         {

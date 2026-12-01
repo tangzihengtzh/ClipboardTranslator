@@ -8,8 +8,12 @@ public static class TranslationJsonParser
     /// 从模型返回内容中解析 {"text":"..."}，容忍 Markdown 代码块包裹。
     /// </summary>
     public static bool TryParse(string raw, out string? text)
+        => TryParse(raw, out text, out _);
+
+    internal static bool TryParse(string raw, out string? text, out IReadOnlyList<TranslationTerm> terms)
     {
         text = null;
+        terms = Array.Empty<TranslationTerm>();
         if (string.IsNullOrWhiteSpace(raw))
             return false;
 
@@ -28,6 +32,18 @@ public static class TranslationJsonParser
             if (prop.ValueKind != JsonValueKind.String)
                 return false;
             text = prop.GetString();
+            if (doc.RootElement.TryGetProperty("terms", out var pairs) && pairs.ValueKind == JsonValueKind.Array)
+            {
+                var candidates = new List<TranslationTerm>();
+                foreach (var pair in pairs.EnumerateArray().Take(32))
+                {
+                    if (pair.ValueKind == JsonValueKind.Object &&
+                        pair.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String &&
+                        pair.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String)
+                        candidates.Add(new TranslationTerm(source.GetString()!, target.GetString()!));
+                }
+                terms = candidates;
+            }
             return true;
         }
         catch (JsonException)

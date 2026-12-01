@@ -33,12 +33,14 @@ public static class TranslationHistory
         return Path.GetFullPath(expanded);
     }
 
-    public static void Save(string? configuredDirectory, string sourceText, TranslationDirection direction, string translatedText)
+    public static void Save(string? configuredDirectory, string sourceText, TranslationDirection direction,
+        string translatedText, IReadOnlyList<TranslationTerm>? terms = null)
     {
         string directory = ResolveDirectory(configuredDirectory);
         Directory.CreateDirectory(directory);
 
-        var entry = new HistoryEntry(DateTimeOffset.Now, direction, sourceText, translatedText);
+        var entry = new HistoryEntry(DateTimeOffset.Now, direction, sourceText, translatedText,
+            terms is { Count: > 0 } ? terms : null);
         string time = entry.Timestamp.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
         string fileName = $"translation-{time}-{Guid.NewGuid():N}";
         string temporaryPath = Path.Combine(directory, $".{fileName}.tmp");
@@ -67,6 +69,43 @@ public static class TranslationHistory
         }
     }
 
-    private sealed record HistoryEntry(
-        DateTimeOffset Timestamp, TranslationDirection Direction, string SourceText, string TranslatedText);
+    public static HistorySnapshot Load(string? configuredDirectory, CancellationToken token = default)
+    {
+        string directory = ResolveDirectory(configuredDirectory);
+        var records = new List<HistoryEntry>();
+        int skipped = 0;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "translation-*.json"))
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    var entry = JsonSerializer.Deserialize<HistoryEntry>(stream, JsonOptions);
+                    if (entry is not null && entry.Timestamp != default && Enum.IsDefined(entry.Direction) &&
+                        !string.IsNullOrWhiteSpace(entry.SourceText) && !string.IsNullOrWhiteSpace(entry.TranslatedText))
+                        records.Add(entry);
+                    else
+                        skipped++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    skipped++;
+                }
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // 尚未生成历史目录时显示空白学习册。
+        }
+
+        return new HistorySnapshot(records.OrderByDescending(entry => entry.Timestamp).ToArray(), skipped);
+    }
 }
+
+public sealed record HistoryEntry(DateTimeOffset Timestamp, TranslationDirection Direction, string SourceText,
+    string TranslatedText, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<TranslationTerm>? Terms = null);
+
+public sealed record HistorySnapshot(IReadOnlyList<HistoryEntry> Entries, int SkippedFiles);

@@ -20,6 +20,7 @@ public class TranslationServiceTests
 
         Assert.True(result.Success);
         Assert.Equal("可能指：刷屏后忘了刚看过什么", result.ResultText);
+        Assert.Equal(new TranslationTerm("scrollnesia", "刷屏后忘了刚看过什么"), Assert.Single(result.Terms));
         Assert.Equal(2, handler.Requests.Count);
         using var first = JsonDocument.Parse(handler.Requests[0]);
         using var retry = JsonDocument.Parse(handler.Requests[1]);
@@ -31,6 +32,7 @@ public class TranslationServiceTests
         Assert.Contains("Translate to Chinese", firstPrompt);
         Assert.Contains("unfamiliar", firstPrompt);
         Assert.Contains("含义不确定", firstPrompt);
+        Assert.Contains("\"terms\"", firstPrompt);
         Assert.StartsWith(firstPrompt, retryPrompt);
         Assert.Contains("non-empty", retryPrompt);
         Assert.Equal("scrollnesia", retryMessages[1].GetProperty("content").GetString());
@@ -46,7 +48,13 @@ public class TranslationServiceTests
             Requests.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             string content = Requests.Count == 1
                 ? "not valid JSON"
-                : "{\"text\":\"可能指：刷屏后忘了刚看过什么\"}";
+                : """
+                  {"text":"可能指：刷屏后忘了刚看过什么","terms":[null,
+                   {"source":"scroll","target":"刷屏"},
+                   {"source":"scrollnesia","target":"不存在的译文"},
+                   {"source":"scrollnesia","target":"刷屏后忘了刚看过什么"},
+                   {"source":"scrollnesia","target":"刷屏后忘了刚看过什么"}]}
+                  """;
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new

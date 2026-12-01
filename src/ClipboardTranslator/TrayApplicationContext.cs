@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Security;
 using System.Windows.Forms;
 using ClipboardTranslator.Api;
@@ -10,6 +8,7 @@ using ClipboardTranslator.Hotkeys;
 using ClipboardTranslator.Resources;
 using ClipboardTranslator.Settings;
 using ClipboardTranslator.Translation;
+using ClipboardTranslator.UI;
 
 namespace ClipboardTranslator;
 
@@ -62,6 +61,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _hotkeyPaused;
     private DateTime _lastTriggerUtc = DateTime.MinValue;
     private CancellationTokenSource? _activeCts;
+    private TranslationNoteForm? _translationNote;
+    private HistoryNotebookForm? _notebook;
 
     public TrayApplicationContext(AppSettings settings)
     {
@@ -96,11 +97,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
             SettingsService.Save(_settings);
         };
 
+        var noteMenu = new ToolStripMenuItem("显示翻译便签")
+        {
+            CheckOnClick = true,
+            Checked = settings.ShowTranslationNote,
+        };
+        noteMenu.CheckedChanged += (_, _) =>
+        {
+            _settings.ShowTranslationNote = noteMenu.Checked;
+            if (!noteMenu.Checked)
+                CloseCurrentNote();
+            SettingsService.Save(_settings);
+        };
+
         _startupMenu = new ToolStripMenuItem("开机自启动");
         _startupMenu.Click += (_, _) => ToggleStartup();
 
-        var historyMenu = new ToolStripMenuItem("打开历史目录");
-        historyMenu.Click += (_, _) => OpenHistoryDirectory();
+        var historyMenu = new ToolStripMenuItem("打开翻译学习册");
+        historyMenu.Click += (_, _) => OpenNotebook();
 
         _aboutMenu = new ToolStripMenuItem("关于");
         _aboutMenu.Click += (_, _) => ShowAbout();
@@ -113,6 +127,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_settingsMenu);
         menu.Items.Add(_pauseMenu);
         menu.Items.Add(_autoCopyMenu);
+        menu.Items.Add(noteMenu);
         menu.Items.Add(_startupMenu);
         menu.Items.Add(historyMenu);
         menu.Opening += (_, _) => RefreshStartupMenu();
@@ -127,7 +142,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true,
         };
-        _trayIcon.BalloonTipClicked += OnBalloonClicked;
 
         // 注册热键
         if (!_hotkeyService.TryRegister(settings.Hotkey, out string? error))
@@ -168,6 +182,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         string source = text!.Trim();
+        Screen screen = Screen.FromPoint(Cursor.Position);
         _activeCts?.Cancel();
         var cts = new CancellationTokenSource();
         _activeCts = cts;
@@ -193,7 +208,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 string? directory = _settings.HistoryDirectory;
                 try
                 {
-                    await Task.Run(() => TranslationHistory.Save(directory, source, direction, result));
+                    await Task.Run(() => TranslationHistory.Save(directory, source, direction, result, outcome.Terms));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     ArgumentException or NotSupportedException or SecurityException)
@@ -203,7 +218,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             if (!token.IsCancellationRequested)
-                ShowResult(direction, result, historyFailed);
+                ShowResult(screen, source, direction, result, outcome.Terms, historyFailed);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -221,35 +236,57 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private void ShowResult(TranslationDirection direction, string text, bool historyFailed)
+    private void ShowResult(Screen screen, string source, TranslationDirection direction, string text,
+        IReadOnlyList<TranslationTerm> terms, bool historyFailed)
     {
-        string title = direction == TranslationDirection.ChineseToEnglish ? "中 → 英" : "英 → 中";
-        string suffix = historyFailed ? "\n（历史未保存，请检查目录）" : "";
-
-        if (_settings.AutoCopyResult && _clipboardService.TrySetText(text))
+        bool copied = _settings.AutoCopyResult && _clipboardService.TrySetText(text);
+        if (_settings.ShowTranslationNote)
         {
-            string preview = text.Length > 180 ? text[..180] + "…" : text;
-            ShowBalloon(title, $"{preview}\n（已自动复制）{suffix}", ToolTipIcon.Info);
+            CloseCurrentNote();
+            var note = new TranslationNoteForm(source, text, direction, terms, copied, historyFailed, _clipboardService.TrySetText);
+            _translationNote = note;
+            note.FormClosed += OnNoteClosed;
+            note.RestorePosition(screen, _settings.LastNotePosition);
+            note.Show();
             return;
         }
 
-        if (text.Length > 180)
+        string preview = text.Length > 180 ? text[..180] + "…" : text;
+        string copyStatus = copied ? "\n（已自动复制）" : "";
+        string historyStatus = historyFailed ? "\n（历史未保存，请检查目录）" : "";
+        ShowBalloon(NoteTheme.DirectionLabel(direction), preview + copyStatus + historyStatus, ToolTipIcon.Info);
+    }
+
+    private void OnNoteClosed(object? sender, FormClosedEventArgs e)
+    {
+        _translationNote = null;
+        if (e.CloseReason != CloseReason.UserClosing || sender is not TranslationNoteForm note)
+            return;
+
+        var position = new TranslationNotePosition(note.Left, note.Top);
+        if (position == _settings.LastNotePosition)
+            return;
+
+        _settings.LastNotePosition = position;
+        try
         {
-            ShowBalloon(title, $"{text[..180]}…\n翻译完成，共 {text.Length} 个字符。点击通知复制完整结果。{suffix}", ToolTipIcon.Info);
+            SettingsService.Save(_settings);
         }
-        else
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
         {
-            ShowBalloon(title, text + suffix, ToolTipIcon.Info);
+            ShowBalloon("便签位置未写入配置", "本次运行仍会记住位置，请检查配置目录的访问权限。", ToolTipIcon.Warning);
         }
     }
 
-    private void OnBalloonClicked(object? sender, EventArgs e)
+    private void CloseCurrentNote()
     {
-        // 长结果在通知中不完整时，此处复制完整结果
-        // 阶段1：简单复制；完整结果窗口留待阶段3
-        // 由于本阶段通知只显示摘要，点击时复制完整结果到剪贴板
-        // （真正需要时由后续阶段实现 ResultForm）
-        _trayIcon.ShowBalloonTip(1500);
+        if (_translationNote is not { } note)
+            return;
+
+        // 自动替换便签、关闭便签功能和退出应用时，保留上次主动关闭的位置。
+        note.FormClosed -= OnNoteClosed;
+        _translationNote = null;
+        note.Close();
     }
 
     private void RefreshStartupMenu()
@@ -277,19 +314,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private void OpenHistoryDirectory()
+    private void OpenNotebook()
     {
-        try
+        if (_notebook is not null)
         {
-            string path = TranslationHistory.ResolveDirectory(_settings.HistoryDirectory);
-            Directory.CreateDirectory(path);
-            using var explorer = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            if (_notebook.WindowState == FormWindowState.Minimized)
+                _notebook.WindowState = FormWindowState.Normal;
+            _notebook.Activate();
+            return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-            ArgumentException or NotSupportedException or SecurityException or Win32Exception)
-        {
-            ShowBalloon("无法打开历史目录", "请检查设置中的目录和访问权限。", ToolTipIcon.Warning);
-        }
+
+        var notebook = new HistoryNotebookForm(() => _settings.HistoryDirectory);
+        _notebook = notebook;
+        notebook.FormClosed += (_, _) => _notebook = null;
+        notebook.Show();
     }
 
     private void ShowBalloon(string title, string message, ToolTipIcon icon)
@@ -370,6 +408,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ExitApplication()
     {
         _activeCts?.Cancel();
+        CloseCurrentNote();
+        _notebook?.Close();
         _hotkeyService.Unregister();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();

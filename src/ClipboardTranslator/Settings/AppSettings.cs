@@ -26,6 +26,10 @@ public sealed class AppSettings
     public HotkeyConfig Hotkey { get; set; } = new();
     public int DebounceMilliseconds { get; set; } = 300;
     public bool AutoCopyResult { get; set; } = false;
+    public bool ShowTranslationNote { get; set; } = true;
+    public TranslationNotePosition? LastNotePosition { get; set; }
     public bool HistoryEnabled { get; set; }
     public string? HistoryDirectory { get; set; }
 }
+
+public sealed record TranslationNotePosition(int X, int Y);

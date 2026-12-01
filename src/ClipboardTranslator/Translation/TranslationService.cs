@@ -9,14 +9,16 @@ public sealed class TranslationOutcome
     public bool Success { get; init; }
     public TranslationDirection? Direction { get; init; }
     public string? ResultText { get; init; }
+    public IReadOnlyList<TranslationTerm> Terms { get; init; } = Array.Empty<TranslationTerm>();
     public string? ErrorMessage { get; init; }
     public bool Cancelled { get; init; }
 
-    public static TranslationOutcome Ok(TranslationDirection direction, string text) => new()
+    public static TranslationOutcome Ok(TranslationDirection direction, string text, IReadOnlyList<TranslationTerm> terms) => new()
     {
         Success = true,
         Direction = direction,
         ResultText = text,
+        Terms = terms,
     };
 
     public static TranslationOutcome Fail(string errorMessage) => new()
@@ -75,7 +77,7 @@ public sealed class TranslationService
 
         string raw = await CallWithRetryAsync(request, cancellationToken).ConfigureAwait(false);
 
-        if (!TranslationJsonParser.TryParse(raw, out string? translated) || string.IsNullOrWhiteSpace(translated))
+        if (!TranslationJsonParser.TryParse(raw, out string? translated, out var terms) || string.IsNullOrWhiteSpace(translated))
         {
             // 重试一次，附加更严格的系统提示
             if (!cancellationToken.IsCancellationRequested)
@@ -88,15 +90,19 @@ public sealed class TranslationService
                     ResponseFormat = request.ResponseFormat,
                 };
                 raw = await CallWithRetryAsync(strictRequest, cancellationToken).ConfigureAwait(false);
-                if (TranslationJsonParser.TryParse(raw, out string? retryTranslated) && !string.IsNullOrWhiteSpace(retryTranslated))
+                if (TranslationJsonParser.TryParse(raw, out string? retryTranslated, out var retryTerms) && !string.IsNullOrWhiteSpace(retryTranslated))
+                {
                     translated = retryTranslated;
+                    terms = retryTerms;
+                }
             }
 
             if (string.IsNullOrWhiteSpace(translated))
                 return TranslationOutcome.Fail("翻译结果格式异常。");
         }
 
-        return TranslationOutcome.Ok(direction.Value, translated.Trim());
+        string result = translated.Trim();
+        return TranslationOutcome.Ok(direction.Value, result, TranslationTerm.Validate(terms, source, result));
     }
 
     private async Task<string> CallWithRetryAsync(ChatCompletionRequest request, CancellationToken cancellationToken)

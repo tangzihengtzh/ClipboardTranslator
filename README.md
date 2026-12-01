@@ -3,9 +3,9 @@
 [![.NET](https://img.shields.io/badge/.NET-8.0-512BD4)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11-0078D6)]()
 
-Windows 系统托盘常驻的中英文剪贴板翻译助手：复制文本，按下全局热键，即可通过 DeepSeek（OpenAI 兼容接口）完成翻译，结果以系统通知显示。
+Windows 系统托盘常驻的中英文剪贴板翻译助手：复制文本，按下全局热键，即可通过 DeepSeek（OpenAI 兼容接口）完成翻译，在角落便签中对照原文和译文。
 
-A lightweight Windows tray app for instant Chinese–English clipboard translation. Copy text, press a global hotkey, and get the translation right away via DeepSeek (OpenAI-compatible API), shown as a Windows notification.
+A lightweight Windows tray app for instant Chinese–English clipboard translation. Copy text, press a global hotkey, and compare the source and translation from DeepSeek (OpenAI-compatible API) in a corner note.
 
 ## 特性 Features
 
@@ -28,12 +28,14 @@ A lightweight Windows tray app for instant Chinese–English clipboard translati
 - Portable single-file publish supported (Phase 3)
 
 - **开机自启动**：托盘右键勾选「开机自启动」后，程序会在当前 Windows 用户登录时启动
-- **翻译历史**：可在设置中启用本地 JSON 记录并选择目录，托盘菜单可直接打开
+- **翻译便签**：置顶、可拖动关闭，原文和译文可选中，有对应词组时用同色标注
+- **翻译学习册**：托盘菜单打开，可翻页复习本地历史，窗口高度决定每页条数
 - **英文生词**：结合上下文、词形和常见缩写推断含义，并标明不确定的译法
 - **设置窗口**：按服务连接、翻译行为和历史记录分组，窗口可调整大小，底部始终可保存
 
 - Optional startup at Windows sign-in, controlled from the tray menu
-- Optional local JSON translation history with a configurable directory
+- Selectable bilingual text and matching term highlights in a draggable corner note
+- Paged study notebook backed by local JSON history in a configurable directory
 - English term inference from context, word formation, and common abbreviations, with uncertainty marked
 - Resizable settings with grouped controls and a fixed save bar
 
@@ -79,6 +81,7 @@ dotnet publish src/ClipboardTranslator -c Release -r win-x64 --self-contained -p
 | `maxCharacters` | 最大文本长度 Max text length | `8000` |
 | `chineseDetectionThreshold` | 中文识别阈值 Threshold | `0.1` |
 | `hotkey` | 热键组合 Hotkey combo | `Ctrl+Alt+Shift+T` |
+| `showTranslationNote` | 显示翻译便签 Show translation note | `true` |
 | `historyEnabled` | 保存翻译历史 Save translation history | `false` |
 | `historyDirectory` | 历史记录目录 History directory | `%LOCALAPPDATA%\ClipboardTranslator\history` |
 
@@ -91,20 +94,22 @@ dotnet publish src/ClipboardTranslator -c Release -r win-x64 --self-contained -p
 1. 启动程序（驻留系统托盘，无窗口）
 2. 复制任意中文或英文文本
 3. 按 `Ctrl + Alt + Shift + T`（或托盘菜单 → 翻译当前剪贴板）
-4. 翻译结果显示为 Windows 通知
+4. 翻译便签首次出现在鼠标所在屏幕的右下角。可拖动标题栏，选中正文复制，或点击「×」关闭。下次翻译会在上次关闭的位置打开便签，即使重启程序也会记住。托盘取消勾选「显示翻译便签」后，结果改用 Windows 通知显示。
 
 1. Launch the app (runs in the system tray, no main window)
 2. Copy any Chinese or English text
 3. Press `Ctrl + Alt + Shift + T` (or Tray Menu → Translate clipboard)
-4. The translation appears as a Windows notification
+4. The result note first opens in the bottom-right corner of the pointer's monitor. Select its text, drag its header, or click × to close it. The next note opens at the last position where you closed one, even after restarting. Disable the note in the tray menu to use Windows notifications.
 
 在托盘右键菜单中切换「开机自启动」。Windows 的「启动应用」设置也可控制该项。若移动了程序，重新关闭并开启该选项即可更新启动路径。
 
-在「设置」中勾选「保存翻译历史」，可输入或浏览选择目录。每次成功翻译会生成一份 JSON，包含时间、翻译方向、原文和译文。修改目录后，新记录写入新目录，原文件保留在原目录。
+在「设置」中勾选「保存翻译历史」，可输入或浏览选择目录。每次成功翻译会生成一份 JSON，包含时间、翻译方向、原文、译文和可用的词组配对。修改目录后，新记录写入新目录，原文件保留在原目录。托盘「打开翻译学习册」可查看当前目录的记录，包括早期没有颜色配对的记录。学习册打开后可点击「刷新」读取新记录。
+
+模型提供的词组须能在原文和译文中匹配才会上色。开启「自动复制结果」时，剪贴板仍收到纯译文。
 
 Toggle startup from the tray menu. Windows Startup Apps settings can also control the entry. Toggle it off and back on after moving the executable to update its path.
 
-Enable history in Settings and choose a directory. Each successful translation creates one JSON file with its timestamp, direction, source, and translation. Directory changes apply to future records.
+Enable history in Settings and choose a directory. Each successful translation creates one JSON file with its timestamp, direction, source, translation, and available term pairs. Open the study notebook from the tray and use Refresh to load new entries. Old history remains readable. Automatic copying still places only the plain translation on the clipboard.
 
 ## 技术栈 Tech Stack
 
@@ -139,10 +144,11 @@ Covers: language detection, prompt building, resilient JSON parsing (incl. Markd
 - [x] 阶段1：最小可运行（托盘 + 热键 + 翻译 + 通知）
 - [x] 阶段2：设置窗口、DPAPI 密钥存储
 - [x] 开机启动、可配置的本地翻译历史
-- [ ] 阶段3：完整结果窗口、单文件发布
+- [x] 置顶翻译便签、翻译学习册
+- [ ] 阶段3：单文件发布
 - Phase 1: Minimal viable app (tray + hotkey + translation + notification)
 - Phase 2: Settings window, DPAPI secret storage
-- Phase 3: Full-result window, single-file publish
+- Phase 3: Single-file publish
 
 ## 许可证 License
 

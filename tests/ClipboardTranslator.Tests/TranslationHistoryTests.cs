@@ -50,6 +50,17 @@ public class TranslationHistoryTests
 
             Assert.Equal(("englishToChinese", "滚动疲劳"), entries["scroll fatigue"]);
             Assert.Equal(("chineseToEnglish", "Hello"), entries["你好"]);
+
+            TranslationHistory.Save(directory, "knowledge graph", TranslationDirection.EnglishToChinese, "知识图谱",
+                new[] { new TranslationTerm("knowledge graph", "知识图谱") });
+            File.WriteAllText(Path.Combine(directory, "translation-invalid.json"), "{invalid json");
+
+            var snapshot = TranslationHistory.Load(directory);
+            Assert.Equal(1, snapshot.SkippedFiles);
+            Assert.Equal(3, snapshot.Entries.Count);
+            Assert.Equal("knowledge graph", snapshot.Entries[0].SourceText);
+            Assert.Equal(new TranslationTerm("knowledge graph", "知识图谱"), Assert.Single(snapshot.Entries[0].Terms!));
+            Assert.All(snapshot.Entries.Skip(1), entry => Assert.Null(entry.Terms));
         }
         finally
         {

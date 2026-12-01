@@ -18,8 +18,13 @@ public static class TranslationPromptBuilder
         "Do not invent definitions or acronym expansions. ";
 
     private const string JsonRules =
-        "Return JSON only: {\"text\":\"...\"}. Put only the translation in text, with a brief uncertainty marker when needed. " +
-        "Do not include reasoning, commentary, or a separate copy of the source.";
+        "Return JSON only: {\"text\":\"...\",\"terms\":[{\"source\":\"...\",\"target\":\"...\"}]}. " +
+        "Put only the translation in text, with a brief uncertainty marker when needed. " +
+        "Do not include reasoning, commentary, or a separate copy of the source. " +
+        "For bilingual study, choose up to eight useful names or vocabulary terms in either language direction, prioritizing full names and technical phrases. " +
+        "Copy source literally from the user message and target literally from text, including case and spelling. " +
+        "Each pair must refer to the same thing. Prefer complete phrases over parts, avoid overlapping pairs, " +
+        "and use an empty array if there are no reliable pairs. Keep markup and labels out of the translation.";
 
     public const string SystemPromptChineseToEnglish =
         "Translate to English. " + TranslationRules + JsonRules;

@@ -4,14 +4,6 @@ namespace ClipboardTranslator.UI;
 
 internal sealed class BilingualTextPanel : TableLayoutPanel
 {
-    private static readonly Color[] PairColors =
-    {
-        Color.FromArgb(199, 224, 255), Color.FromArgb(255, 223, 164),
-        Color.FromArgb(183, 237, 211), Color.FromArgb(232, 212, 255),
-        Color.FromArgb(255, 210, 219), Color.FromArgb(203, 236, 247),
-        Color.FromArgb(242, 230, 170), Color.FromArgb(222, 225, 255),
-    };
-
     private readonly RichTextBox _source;
     private readonly RichTextBox _target;
 
@@ -31,10 +23,15 @@ internal sealed class BilingualTextPanel : TableLayoutPanel
         _source = AddText("原文", source, 0, 0);
         _target = AddText("译文", target, sideBySide ? 1 : 0, sideBySide ? 0 : 1);
         var matches = TranslationTerm.Match(terms ?? Array.Empty<TranslationTerm>(), _source.Text, _target.Text);
-        for (int i = 0; i < matches.Count; i++)
+        var nextShade = new Dictionary<TermPartOfSpeech, int>();
+        foreach (var match in matches)
         {
-            ApplyColor(_source, matches[i].Source, PairColors[i]);
-            ApplyColor(_target, matches[i].Target, PairColors[i]);
+            var partOfSpeech = match.Term.Pos ?? TermPartOfSpeech.Other;
+            int shade = nextShade.GetValueOrDefault(partOfSpeech);
+            Color color = NoteTheme.TermBackground(partOfSpeech, shade);
+            nextShade[partOfSpeech] = shade + 1;
+            ApplyColor(_source, match.Source, color);
+            ApplyColor(_target, match.Target, color);
         }
         _source.Select(0, 0);
         _target.Select(0, 0);
@@ -75,8 +72,8 @@ internal sealed class BilingualTextPanel : TableLayoutPanel
         foreach (var span in spans)
         {
             box.Select(span.Start.Value, span.End.Value - span.Start.Value);
-            box.SelectionBackColor = SystemInformation.HighContrast ? SystemColors.Highlight : color;
-            box.SelectionColor = SystemInformation.HighContrast ? SystemColors.HighlightText : NoteTheme.Ink;
+            box.SelectionBackColor = color;
+            box.SelectionColor = NoteTheme.TermInk;
         }
     }
 }

@@ -1,13 +1,16 @@
-using System.Net.Http.Headers;
-using System.Text.Json;
 using ClipboardTranslator.Api;
+using ClipboardTranslator.Diagnostics;
 using ClipboardTranslator.History;
 using ClipboardTranslator.Settings;
+using ClipboardTranslator.Translation;
 
 namespace ClipboardTranslator.UI;
 
 public sealed partial class SettingsForm : Form
 {
+    private DeepSeekThinkingLevel SelectedThinkingLevel => _thinkingLevel.SelectedItem is ThinkingLevelOption option
+        ? option.Level
+        : DeepSeekThinkingLevel.ServerDefault;
 
     private void BrowseHistoryDirectory()
     {
@@ -58,7 +61,12 @@ public sealed partial class SettingsForm : Form
         _settings.BaseUrl = _txtBaseUrl.Text.Trim();
         _settings.ApiKey = _txtApiKey.Text; // 明文仅在进程内，落盘时加密
         _settings.Model = _txtModel.Text.Trim();
+        _settings.ThinkingLevel = SelectedThinkingLevel;
         _settings.Hotkey = _hotkeyBox.Value;
+        _settings.TermHighlightingEnabled = _translationMode.SelectedIndex == AdvancedModeIndex;
+        _settings.TermHighlightLevel = _termHighlightLevel.SelectedItem is HighlightLevelOption highlightOption
+            ? highlightOption.Level
+            : TermHighlightLevel.MiddleSchool;
         _settings.TimeoutSeconds = (int)_numTimeout.Value;
         _settings.MaxCharacters = (int)_numMaxChars.Value;
         _settings.ChineseDetectionThreshold = (double)_numThreshold.Value / 100.0;
@@ -80,56 +88,25 @@ public sealed partial class SettingsForm : Form
 
         try
         {
-            string baseUrl = _txtBaseUrl.Text.Trim();
-            string apiKey = _txtApiKey.Text;
-            string model = _txtModel.Text.Trim();
-            int timeout = (int)_numTimeout.Value;
-
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(timeout) };
-            var request = new ChatCompletionRequest
+            var testSettings = new AppSettings
             {
-                Model = model,
-                Messages = new List<ChatMessage> { new ChatMessage { Role = "user", Content = "请回复 OK" } },
-                Temperature = 0,
+                BaseUrl = _txtBaseUrl.Text.Trim(),
+                ApiKey = _txtApiKey.Text,
+                Model = _txtModel.Text.Trim(),
+                ThinkingLevel = SelectedThinkingLevel,
+                TimeoutSeconds = (int)_numTimeout.Value,
             };
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/chat/completions");
-            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            httpRequest.Content = new StringContent(JsonSerializer.Serialize(request), System.Text.Encoding.UTF8, "application/json");
-
-            using var response = await http.SendAsync(httpRequest);
-            int status = (int)response.StatusCode;
-
-            if (status == 200)
-            {
-                _lblTestResult.Text = "连接成功";
-                _lblTestResult.ForeColor = SuccessColor;
-            }
-            else
-            {
-                _lblTestResult.Text = status switch
-                {
-                    400 => "400：请求参数错误",
-                    401 => "401：API Key 无效",
-                    403 => "403：请求被拒绝",
-                    429 => "429：请求过于频繁",
-                    _ => $"HTTP {status}",
-                };
-                _lblTestResult.ForeColor = ErrorColor;
-            }
-        }
-        catch (TaskCanceledException)
-        {
-            _lblTestResult.Text = "请求超时";
-            _lblTestResult.ForeColor = ErrorColor;
-        }
-        catch (Exception)
-        {
-            _lblTestResult.Text = "连接失败";
-            _lblTestResult.ForeColor = ErrorColor;
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var result = await ApiConnectionTest.RunAsync(testSettings, new DeepSeekClient(http), DiagnosticLog.Default);
+            if (IsDisposed)
+                return;
+            _lblTestResult.Text = result.Message;
+            _lblTestResult.ForeColor = result.Success ? SuccessColor : ErrorColor;
         }
         finally
         {
-            _btnTest.Enabled = true;
+            if (!IsDisposed)
+                _btnTest.Enabled = true;
         }
     }
 }

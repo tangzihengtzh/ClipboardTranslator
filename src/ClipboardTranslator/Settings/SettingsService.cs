@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClipboardTranslator.Diagnostics;
 
 namespace ClipboardTranslator.Settings;
 
@@ -51,22 +52,33 @@ public static class SettingsService
 
             return settings;
         }
-        catch
+        catch (Exception ex)
         {
+            DiagnosticLog.Default.Write("settings.load_failed", LogLevel.Warning,
+                new LogDetails(Failure: DiagnosticFailure.FromException(ex, "read_failed")));
             return new AppSettings();
         }
     }
 
     public static void Save(AppSettings settings)
     {
-        // 明文 Key 仅用于进程内，落盘前加密；空 Key 时清空加密字段
-        if (!string.IsNullOrEmpty(settings.ApiKey))
-            settings.ApiKeyEncrypted = SecretStorageService.Encrypt(settings.ApiKey);
-        else
-            settings.ApiKeyEncrypted = null;
+        try
+        {
+            // 明文 Key 仅用于进程内，落盘前加密；空 Key 时清空加密字段
+            if (!string.IsNullOrEmpty(settings.ApiKey))
+                settings.ApiKeyEncrypted = SecretStorageService.Encrypt(settings.ApiKey);
+            else
+                settings.ApiKeyEncrypted = null;
 
-        Directory.CreateDirectory(ConfigDir);
-        string json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(ConfigPath, json);
+            Directory.CreateDirectory(ConfigDir);
+            string json = JsonSerializer.Serialize(settings, JsonOptions);
+            File.WriteAllText(ConfigPath, json);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Default.Write("settings.save_failed", LogLevel.Warning,
+                new LogDetails(Failure: DiagnosticFailure.FromException(ex, "write_failed")));
+            throw;
+        }
     }
 }

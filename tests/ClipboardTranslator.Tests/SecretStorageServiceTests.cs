@@ -7,7 +7,7 @@ public class SecretStorageServiceTests
     [Fact]
     public void Encrypt_Decrypt_RoundTrip()
     {
-        const string key = "sk-test-1234567890abcdef-abc";
+        const string key = "dpapi-round-trip-fixture";
         string encrypted = SecretStorageService.Encrypt(key);
         Assert.NotEqual(key, encrypted);
         Assert.Equal(key, SecretStorageService.Decrypt(encrypted));
@@ -22,7 +22,7 @@ public class SecretStorageServiceTests
     [Fact]
     public void Encrypt_Produces_NonDeterministic_Output()
     {
-        const string key = "sk-abcdef";
+        const string key = "dpapi-encryption-fixture";
         Assert.NotEqual(SecretStorageService.Encrypt(key), SecretStorageService.Encrypt(key));
     }
 

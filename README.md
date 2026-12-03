@@ -41,6 +41,18 @@ A lightweight Windows tray app for instant Chinese–English clipboard translati
 
 ## 修复记录 Release Notes
 
+### v1.1.0
+
+- 新增本地滚动日志，记录 API 连接测试、翻译失败类型、重试及耗时。
+- 高级模式增加按词性配色和标色词汇水平。设置支持切换快速模式以及 DeepSeek 思考程度。
+- 翻译便签记住上次关闭的位置，翻译学习册支持翻页查看历史。
+- 提供内置 .NET 桌面运行时的 Windows x64 安装包，首次启动已预填 DeepSeek 地址和 `deepseek-flash`。
+
+- Added rotating local logs for API connection tests, translation failures, retries, and latency.
+- Added part-of-speech colors, vocabulary levels, fast mode, and DeepSeek reasoning controls.
+- Translation notes remember their position, and the study notebook supports paging through history.
+- Added a self-contained Windows x64 installer with the DeepSeek URL and `deepseek-flash` prefilled.
+
 ### v1.0.1
 
 - 修复单个中文或英文词汇触发翻译时，模型可能返回“你好！请问有什么可以帮你的？”等普通聊天回复的问题。
@@ -52,6 +64,10 @@ A lightweight Windows tray app for instant Chinese–English clipboard translati
 - Fixed the retry path losing the original translation-direction instruction after a malformed model response; retries now preserve the Chinese↔English translation instruction while still requiring JSON output.
 
 ## 快速开始 Quick Start
+
+在 Windows x64 上可运行 `ClipboardTranslator-Setup-win-x64.exe`。安装包包含 .NET 桌面运行时，并为当前 Windows 用户添加开始菜单入口。首次启动后在托盘「设置」中填写自己的 API Key 即可使用预填的 DeepSeek 地址和模型。[下载安装包](https://github.com/tangzihengtzh/ClipboardTranslator/releases/latest)
+
+On Windows x64, run `ClipboardTranslator-Setup-win-x64.exe` to install the app and its bundled .NET Desktop Runtime for the current user. On first launch, open Settings from the tray and enter your own API key to use the prefilled DeepSeek URL and model. [Download the installer](https://github.com/tangzihengtzh/ClipboardTranslator/releases/latest)
 
 ### 1. 构建 Build
 
@@ -75,9 +91,11 @@ dotnet publish src/ClipboardTranslator -c Release -r win-x64 --self-contained -p
 | 字段 Field | 说明 Description | 默认 Default |
 |---|---|---|
 | `baseUrl` | LLM 服务地址 Base URL | `https://api.deepseek.com` |
-| `model` | 模型名称 Model name | `deepseek-chat` |
+| `model` | 模型名称 Model name | `deepseek-flash` |
 | `apiKeyEncrypted` | DPAPI 加密后的 API Key | — |
 | `timeoutSeconds` | 请求超时（秒）Timeout (s) | `15` |
+| `termHighlightingEnabled` | 高级模式词性标色 Advanced mode highlighting | `true` |
+| `termHighlightLevel` | 标色词汇水平 Highlight vocabulary level | `2`（中学 / Middle school） |
 | `maxCharacters` | 最大文本长度 Max text length | `8000` |
 | `chineseDetectionThreshold` | 中文识别阈值 Threshold | `0.1` |
 | `hotkey` | 热键组合 Hotkey combo | `Ctrl+Alt+Shift+T` |
@@ -105,11 +123,27 @@ dotnet publish src/ClipboardTranslator -c Release -r win-x64 --self-contained -p
 
 在「设置」中勾选「保存翻译历史」，可输入或浏览选择目录。每次成功翻译会生成一份 JSON，包含时间、翻译方向、原文、译文和可用的词组配对。修改目录后，新记录写入新目录，原文件保留在原目录。托盘「打开翻译学习册」可查看当前目录的记录，包括早期没有颜色配对的记录。学习册打开后可点击「刷新」读取新记录。
 
-模型提供的词组须能在原文和译文中匹配才会上色。开启「自动复制结果」时，剪贴板仍收到纯译文。
+在「设置 → 翻译行为 → 翻译模式」可切换「快速模式」和「高级模式」。快速模式直接请求纯译文。高级模式会额外请求词性配对，沿用「请求超时（秒）」设置，标注请求超时后会尝试纯译文。旧配置默认使用高级模式，切换后从下一次翻译生效。
+
+高级模式可以在「标色词汇水平」选择小学、中学、大学或专业领域，默认中学。模型根据双语配对的英文一侧选词。程序按英文词数限制标色数量，每四个词允许一对，向上取整。选择「全部配对」可标色所有可靠对齐的词和词组。
+
+便签与学习册共用配色。动词用蓝系，名词用橙系，形容词用绿系，其他词性及旧记录中的未分类配对用中性色。同一对词两边用相同子色，子色在一条记录中按词性轮换。开启「自动复制结果」时，剪贴板收到纯译文。
 
 Toggle startup from the tray menu. Windows Startup Apps settings can also control the entry. Toggle it off and back on after moving the executable to update its path.
 
 Enable history in Settings and choose a directory. Each successful translation creates one JSON file with its timestamp, direction, source, translation, and available term pairs. Open the study notebook from the tray and use Refresh to load new entries. Old history remains readable. Automatic copying still places only the plain translation on the clipboard.
+
+Choose Fast or Advanced mode under Settings → Translation behavior → Translation mode. Fast mode requests just the translation. Advanced mode adds highlighting, uses the configured request timeout, and can retry without highlights after a timeout. A saved mode takes effect on the next translation.
+
+In Advanced mode, choose a vocabulary level from primary school through professional terminology. The default is middle school. The model selects terms based on the English side of each pair. The app allows up to one pair per four English words, rounded up. Choose All aligned pairs to highlight every reliable pair.
+
+The app groups highlights by their role in the source sentence. Verbs use blue, nouns use orange, adjectives use green, and other or unclassified pairs use neutral shades. The note and study notebook share the same palette.
+
+### 日志 Diagnostic logs
+
+托盘右键点「打开日志目录」，可查看 `%LOCALAPPDATA%\ClipboardTranslator\logs`。当前日志叫 `clipboard-translator.log`，每行是一条 JSON 记录。用 `requestId` 可以对照连接测试、翻译及其重试，用 `failure.reason` 查看失败类型。文件到 1 MiB 自动轮转，最多保留 10 个。日志保存状态、耗时和错误分类等诊断字段，API Key、剪贴板原文和译文不写入日志。
+
+Open the log folder from the tray menu. Each line of `clipboard-translator.log` is a JSON record. Use `requestId` to follow a test or translation through retries. Logs rotate at 1 MiB and retain up to 10 files. They contain diagnostic metadata without API keys, clipboard content, or translations.
 
 ## 技术栈 Tech Stack
 

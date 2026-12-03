@@ -30,4 +30,19 @@ public class TranslationPromptBuilderTests
         Assert.Contains("Preserve formatting", prompt);
         Assert.DoesNotContain("markdown", prompt, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData(TermHighlightLevel.PrimarySchool, "everyday nouns")]
+    [InlineData(TermHighlightLevel.MiddleSchool, "phrasal verbs")]
+    [InlineData(TermHighlightLevel.University, "academic or formal words")]
+    [InlineData(TermHighlightLevel.Professional, "technical abbreviations")]
+    public void FocusedLevelsSelectDifferentEnglishVocabulary(TermHighlightLevel level, string expectedRule)
+    {
+        var prompt = TranslationPromptBuilder.BuildSystemPrompt(TranslationDirection.ChineseToEnglish, level);
+
+        Assert.Contains(expectedRule, prompt);
+        Assert.Contains("on the English side", prompt);
+        Assert.Contains("one pair per four English words", prompt);
+        Assert.DoesNotContain("including everyday words", prompt);
+    }
 }

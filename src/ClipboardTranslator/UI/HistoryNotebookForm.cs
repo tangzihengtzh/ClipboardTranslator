@@ -38,14 +38,19 @@ internal sealed class HistoryNotebookForm : Form
 
         var header = CreateStrip();
         header.BackColor = NoteTheme.Header;
+        header.ColumnCount = 3;
+        header.ColumnStyles[0].SizeType = SizeType.AutoSize;
+        header.ColumnStyles.Insert(1, new ColumnStyle(SizeType.Percent, 100));
         header.Controls.Add(new Label
         {
             Text = "翻译学习册", ForeColor = NoteTheme.HeaderText, AutoSize = true, Anchor = AnchorStyles.Left,
             Margin = new Padding(1, 0, 12, 0),
         }, 0, 0);
+        header.Controls.Add(NoteTheme.CreateTermLegend(onHeader: true), 1, 0);
         _refresh = NoteTheme.Button("刷新", header: true);
+        _refresh.Anchor = AnchorStyles.Right;
         _refresh.Click += async (_, _) => await ReloadAsync();
-        header.Controls.Add(_refresh, 1, 0);
+        header.Controls.Add(_refresh, 2, 0);
         layout.Controls.Add(header, 0, 0);
 
         _pageArea = new Panel { Dock = DockStyle.Fill, Margin = new Padding(12, 10, 12, 10) };

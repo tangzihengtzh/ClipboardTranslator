@@ -21,14 +21,15 @@ internal sealed class TranslationNoteForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         int textLength = Math.Max(source.Length, target.Length);
         int textHeight = textLength > 260 ? 310 : textLength > 100 ? 248 : 202;
-        ClientSize = new Size(394, textHeight + (historyFailed ? 24 : 0));
+        ClientSize = new Size(394, textHeight + (terms.Count > 0 ? 26 : 0) + (historyFailed ? 24 : 0));
         Padding = new Padding(1);
         BackColor = NoteTheme.Header;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var header = new TableLayoutPanel
@@ -60,6 +61,8 @@ internal sealed class TranslationNoteForm : Form
         MakeDraggable(header);
         layout.Controls.Add(header, 0, 0);
         layout.Controls.Add(new BilingualTextPanel(source, target, terms, sideBySide: false), 0, 1);
+        if (terms.Count > 0)
+            layout.Controls.Add(NoteTheme.CreateTermLegend(), 0, 2);
         if (historyFailed)
         {
             var warning = new Label
@@ -68,7 +71,7 @@ internal sealed class TranslationNoteForm : Form
                 ForeColor = NoteTheme.Ink, BackColor = NoteTheme.Background,
                 AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(9, 3, 9, 4),
             };
-            layout.Controls.Add(warning, 0, 2);
+            layout.Controls.Add(warning, 0, 3);
         }
         Controls.Add(layout);
         CancelButton = close;

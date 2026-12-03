@@ -1,8 +1,11 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Security;
 using System.Windows.Forms;
 using ClipboardTranslator.Api;
 using ClipboardTranslator.App;
 using ClipboardTranslator.Clipboard;
+using ClipboardTranslator.Diagnostics;
 using ClipboardTranslator.History;
 using ClipboardTranslator.Hotkeys;
 using ClipboardTranslator.Resources;
@@ -49,6 +52,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly TranslationService _translationService;
     private readonly ClipboardService _clipboardService;
     private readonly HttpClient _httpClient;
+    private readonly DiagnosticLog _log = DiagnosticLog.Default;
 
     private readonly ToolStripMenuItem _translateMenu;
     private readonly ToolStripMenuItem _settingsMenu;
@@ -70,9 +74,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _clipboardService = new ClipboardService();
         _httpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(Math.Max(1, settings.TimeoutSeconds)),
+            Timeout = Timeout.InfiniteTimeSpan, // TranslationService applies the current setting per request.
         };
-        _translationService = new TranslationService(settings, new DeepSeekClient(_httpClient));
+        _translationService = new TranslationService(settings, new DeepSeekClient(_httpClient), _log);
 
         _hotkeyWindow = new HiddenHotkeyWindow();
         _hotkeyWindow.HotkeyPressed += OnHotkeyPressed;
@@ -116,6 +120,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var historyMenu = new ToolStripMenuItem("打开翻译学习册");
         historyMenu.Click += (_, _) => OpenNotebook();
 
+        var logMenu = new ToolStripMenuItem("打开日志目录");
+        logMenu.Click += (_, _) => OpenLogDirectory();
+
         _aboutMenu = new ToolStripMenuItem("关于");
         _aboutMenu.Click += (_, _) => ShowAbout();
 
@@ -130,6 +137,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(noteMenu);
         menu.Items.Add(_startupMenu);
         menu.Items.Add(historyMenu);
+        menu.Items.Add(logMenu);
         menu.Opening += (_, _) => RefreshStartupMenu();
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_aboutMenu);
@@ -168,6 +176,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         // 剪贴板读取必须在 UI 线程（STA + 消息泵），不可放入后台线程
         var (readResult, text) = _clipboardService.TryGetText();
+        if (readResult != ClipboardService.ReadResult.Success)
+        {
+            _log.Write("clipboard.read_failed", LogLevel.Warning,
+                new LogDetails(Failure: new DiagnosticFailure(readResult.ToString())));
+        }
         switch (readResult)
         {
             case ClipboardService.ReadResult.Empty:
@@ -213,6 +226,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     ArgumentException or NotSupportedException or SecurityException)
                 {
+                    _log.Write("history.save_failed", LogLevel.Warning,
+                        new LogDetails(Failure: DiagnosticFailure.FromException(ex, "write_failed")));
                     historyFailed = true;
                 }
             }
@@ -223,10 +238,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            _log.Write("translation.display_failed", LogLevel.Error,
+                new LogDetails(Failure: DiagnosticFailure.FromException(ex)));
             if (!token.IsCancellationRequested)
-                ShowBalloon("翻译失败", "发生未知错误。", ToolTipIcon.Error);
+                ShowBalloon("翻译失败", "发生未知错误，请查看日志。", ToolTipIcon.Error);
         }
         finally
         {
@@ -330,6 +347,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         notebook.Show();
     }
 
+    private void OpenLogDirectory()
+    {
+        try
+        {
+            Directory.CreateDirectory(_log.DirectoryPath);
+            using var process = Process.Start(new ProcessStartInfo(_log.DirectoryPath) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or Win32Exception)
+        {
+            _log.Write("logs.open_failed", LogLevel.Warning, new LogDetails(Failure: DiagnosticFailure.FromException(ex)));
+            ShowBalloon("无法打开日志目录", "请检查本地应用数据目录的访问权限。", ToolTipIcon.Warning);
+        }
+    }
+
     private void ShowBalloon(string title, string message, ToolTipIcon icon)
     {
         const int maxLength = 255;
@@ -387,6 +418,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         SettingsService.Save(_settings);
+        _log.Write("settings.saved", details: new LogDetails(TimeoutSeconds: _settings.TimeoutSeconds,
+            IncludeTerms: _settings.TermHighlightingEnabled, ThinkingLevel: _settings.ThinkingLevel));
     }
 
     private static bool HotkeyEqual(HotkeyConfig a, HotkeyConfig b)
@@ -397,7 +430,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void ShowAbout()
     {
         MessageBox.Show(
-            "ClipboardTranslator V1.0.1\n\n" +
+            $"ClipboardTranslator V{Application.ProductVersion}\n\n" +
             "复制文本后按 Ctrl + Alt + Shift + T 即可翻译。\n" +
             "翻译内容将发送到您配置的 LLM 服务。",
             "关于",

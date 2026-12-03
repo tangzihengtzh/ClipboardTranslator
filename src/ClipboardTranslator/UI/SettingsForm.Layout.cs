@@ -1,10 +1,36 @@
+using ClipboardTranslator.Api;
 using ClipboardTranslator.History;
 using ClipboardTranslator.Settings;
+using ClipboardTranslator.Translation;
 
 namespace ClipboardTranslator.UI;
 
 public sealed partial class SettingsForm
 {
+    private const int FastModeIndex = 0;
+    private const int AdvancedModeIndex = 1;
+
+    private sealed record ThinkingLevelOption(DeepSeekThinkingLevel Level, string Label);
+    private sealed record HighlightLevelOption(TermHighlightLevel Level, string Label);
+
+    private static readonly ThinkingLevelOption[] ThinkingLevelOptions =
+    [
+        new(DeepSeekThinkingLevel.ServerDefault, "服务默认"),
+        new(DeepSeekThinkingLevel.Disabled, "关闭"),
+        new(DeepSeekThinkingLevel.Low, "低（low）"),
+        new(DeepSeekThinkingLevel.High, "高（high）"),
+        new(DeepSeekThinkingLevel.Max, "最高（max）"),
+    ];
+
+    private static readonly HighlightLevelOption[] HighlightLevelOptions =
+    [
+        new(TermHighlightLevel.PrimarySchool, "小学 · 基础实词"),
+        new(TermHighlightLevel.MiddleSchool, "中学 · 生词和词组"),
+        new(TermHighlightLevel.University, "大学 · 低频和学术词汇"),
+        new(TermHighlightLevel.Professional, "专业领域 · 学科和行业术语"),
+        new(TermHighlightLevel.AllAligned, "全部配对"),
+    ];
+
     private static Color PageColor => SystemInformation.HighContrast ? SystemColors.Control : Color.FromArgb(242, 246, 245);
     private static Color SurfaceColor => SystemInformation.HighContrast ? SystemColors.Window : Color.White;
     private static Color TextColor => SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(29, 47, 45);
@@ -19,7 +45,10 @@ public sealed partial class SettingsForm
     private readonly TextBox _txtBaseUrl;
     private readonly TextBox _txtApiKey;
     private readonly TextBox _txtModel;
+    private readonly ComboBox _thinkingLevel;
     private readonly HotkeyTextBox _hotkeyBox;
+    private readonly ComboBox _translationMode;
+    private readonly ComboBox _termHighlightLevel;
     private readonly NumericUpDown _numTimeout;
     private readonly NumericUpDown _numMaxChars;
     private readonly NumericUpDown _numThreshold;
@@ -46,7 +75,7 @@ public sealed partial class SettingsForm
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(540, 390);
-        ClientSize = new Size(660, 638);
+        ClientSize = new Size(660, 728);
 
         var shell = CreateTable(StretchColumn());
         shell.AutoSize = false;
@@ -65,6 +94,19 @@ public sealed partial class SettingsForm
         _txtApiKey = CreateTextBox("API Key", settings.ApiKey ?? string.Empty);
         _txtApiKey.UseSystemPasswordChar = true;
         _txtModel = CreateTextBox("模型名称", settings.Model);
+        _thinkingLevel = new ComboBox
+        {
+            AutoSize = true,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            DisplayMember = nameof(ThinkingLevelOption.Label),
+            AccessibleName = "思考程度",
+            AccessibleDescription = "DeepSeek 模型的思考档位。选择服务默认时由接口决定。",
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            Margin = new Padding(0, 3, 0, 3),
+        };
+        _thinkingLevel.Items.AddRange(ThinkingLevelOptions);
+        int thinkingLevelIndex = Array.FindIndex(ThinkingLevelOptions, option => option.Level == settings.ThinkingLevel);
+        _thinkingLevel.SelectedIndex = Math.Max(0, thinkingLevelIndex);
         var showKey = CreateCheckBox("显示", false);
         showKey.AccessibleName = "显示 API Key";
         showKey.CheckedChanged += (_, _) => _txtApiKey.UseSystemPasswordChar = !showKey.Checked;
@@ -72,6 +114,7 @@ public sealed partial class SettingsForm
         AddRow(serviceFields, CreateCaption("LLM 服务地址"), _txtBaseUrl);
         AddRow(serviceFields, CreateCaption("API Key"), WithAction(_txtApiKey, showKey));
         AddRow(serviceFields, CreateCaption("模型名称"), _txtModel);
+        AddRow(serviceFields, CreateCaption("思考程度"), _thinkingLevel);
         AddRow(service, serviceFields);
 
         _btnTest = CreateButton("测试连接");
@@ -86,6 +129,37 @@ public sealed partial class SettingsForm
         AddRow(sections, service);
 
         var behavior = CreateSection("翻译行为");
+        _translationMode = new ComboBox
+        {
+            AutoSize = true,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            AccessibleName = "翻译模式",
+            AccessibleDescription = "快速模式只请求译文。高级模式还请求用于标色的词性配对。",
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            Margin = new Padding(0, 3, 0, 3),
+        };
+        _translationMode.Items.AddRange(["快速模式 · 仅译文", "高级模式 · 词性标色"]);
+        _translationMode.SelectedIndex = settings.TermHighlightingEnabled ? AdvancedModeIndex : FastModeIndex;
+        _termHighlightLevel = new ComboBox
+        {
+            AutoSize = true,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            DisplayMember = nameof(HighlightLevelOption.Label),
+            AccessibleName = "标色词汇水平",
+            AccessibleDescription = "高级模式下按英文词汇难度选择要标色的词和词组。",
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            Margin = new Padding(0, 3, 0, 3),
+            Enabled = settings.TermHighlightingEnabled,
+        };
+        _termHighlightLevel.Items.AddRange(HighlightLevelOptions);
+        _termHighlightLevel.SelectedItem = HighlightLevelOptions.FirstOrDefault(option => option.Level == settings.TermHighlightLevel)
+            ?? HighlightLevelOptions.First(option => option.Level == TermHighlightLevel.MiddleSchool);
+        _translationMode.SelectedIndexChanged += (_, _) =>
+            _termHighlightLevel.Enabled = _translationMode.SelectedIndex == AdvancedModeIndex;
+        var behaviorFields = CreateTable(new ColumnStyle(SizeType.AutoSize), StretchColumn());
+        AddRow(behaviorFields, CreateCaption("翻译模式"), _translationMode);
+        AddRow(behaviorFields, CreateCaption("标色词汇水平"), _termHighlightLevel);
+
         _hotkeyBox = new HotkeyTextBox
         {
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
@@ -95,9 +169,8 @@ public sealed partial class SettingsForm
             Margin = new Padding(0, 3, 0, 3),
         };
         _hotkeyBox.SetValue(settings.Hotkey);
-        var hotkeyRow = CreateTable(new ColumnStyle(SizeType.AutoSize), StretchColumn());
-        AddRow(hotkeyRow, CreateCaption("翻译热键"), _hotkeyBox);
-        AddRow(behavior, hotkeyRow);
+        AddRow(behaviorFields, CreateCaption("翻译热键"), _hotkeyBox);
+        AddRow(behavior, behaviorFields);
         var hotkeyHint = CreateLabel("按下组合键，至少包含 Ctrl、Alt 或 Shift。", muted: true);
         hotkeyHint.Margin = new Padding(0, 3, 0, 10);
         AddRow(behavior, hotkeyHint);

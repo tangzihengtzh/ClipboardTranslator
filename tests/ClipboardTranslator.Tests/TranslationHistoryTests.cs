@@ -51,16 +51,21 @@ public class TranslationHistoryTests
             Assert.Equal(("englishToChinese", "滚动疲劳"), entries["scroll fatigue"]);
             Assert.Equal(("chineseToEnglish", "Hello"), entries["你好"]);
 
-            TranslationHistory.Save(directory, "knowledge graph", TranslationDirection.EnglishToChinese, "知识图谱",
-                new[] { new TranslationTerm("knowledge graph", "知识图谱") });
+            var legacyPair = new TranslationTerm("legacy phrase", "旧词组");
+            TranslationHistory.Save(directory, "legacy phrase", TranslationDirection.EnglishToChinese, "旧词组",
+                new[] { legacyPair });
+            var classifiedPair = new TranslationTerm("build", "构建", TermPartOfSpeech.Verb, 1, 1);
+            TranslationHistory.Save(directory, "build a build", TranslationDirection.EnglishToChinese, "构建一个版本",
+                new[] { classifiedPair });
             File.WriteAllText(Path.Combine(directory, "translation-invalid.json"), "{invalid json");
 
             var snapshot = TranslationHistory.Load(directory);
             Assert.Equal(1, snapshot.SkippedFiles);
-            Assert.Equal(3, snapshot.Entries.Count);
-            Assert.Equal("knowledge graph", snapshot.Entries[0].SourceText);
-            Assert.Equal(new TranslationTerm("knowledge graph", "知识图谱"), Assert.Single(snapshot.Entries[0].Terms!));
-            Assert.All(snapshot.Entries.Skip(1), entry => Assert.Null(entry.Terms));
+            Assert.Equal(4, snapshot.Entries.Count);
+            Assert.Equal(classifiedPair, Assert.Single(snapshot.Entries.Single(entry => entry.SourceText == "build a build").Terms!));
+            Assert.Equal(legacyPair, Assert.Single(snapshot.Entries.Single(entry => entry.SourceText == "legacy phrase").Terms!));
+            Assert.All(snapshot.Entries.Where(entry => entry.SourceText is "scroll fatigue" or "你好"),
+                entry => Assert.Null(entry.Terms));
         }
         finally
         {
